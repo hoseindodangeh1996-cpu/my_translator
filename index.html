@@ -11,7 +11,6 @@
             --bg-color: #121212;
             --surface-color: #1e1e1e;
             --primary-color: #6366f1;
-            --primary-hover: #4f46e5;
             --danger-color: #ef4444;
             --text-main: #f3f4f6;
             --text-muted: #9ca3af;
@@ -145,6 +144,11 @@
             border-color: var(--text-muted);
         }
 
+        .small-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
         .mic-section {
             display: flex;
             flex-direction: column;
@@ -172,6 +176,7 @@
 
         .mic-btn:disabled {
             cursor: not-allowed;
+            opacity: 0.5;
         }
 
         .mic-btn.recording {
@@ -188,8 +193,14 @@
         .status-text {
             font-size: 0.9rem;
             color: var(--text-muted);
-            min-height: 20px;
+            min-height: 40px;
             text-align: center;
+            word-break: break-word;
+            padding: 0 8px;
+        }
+
+        .status-text.error {
+            color: var(--danger-color);
         }
 
         .modal {
@@ -263,7 +274,7 @@
 <body>
 
     <header>
-        <h1 id="headerTitle">مترجم صوتی فارسی ⇄ ارمنی <button class="swap-lang-btn" id="swapLangBtn" title="تغییر جهت ترجمه متنی">⇄ معکوس</button></h1>
+        <h1>مترجم صوتی فارسی ⇄ ارمنی <button class="swap-lang-btn" id="swapLangBtn" title="تغییر جهت ترجمه متنی">⇄ معکوس</button></h1>
         <button class="icon-btn" id="settingsBtn" title="تنظیمات API">⚙️</button>
     </header>
 
@@ -284,7 +295,7 @@
         <!-- Mic Button Section -->
         <div class="mic-section">
             <button class="mic-btn" id="micBtn" title="شروع ضبط">🎙️</button>
-            <div class="status-text" id="statusText">برای شروع، یک بار روی دکمه بزنید و صحبت کنید (فارسی یا ارمنی)</div>
+            <div class="status-text" id="statusText">یک بار بزنید و صحبت کنید؛ دوباره بزنید تا ترجمه و پخش شود.</div>
         </div>
 
         <!-- Result Card -->
@@ -303,253 +314,185 @@
     <!-- Settings Modal -->
     <div class="modal" id="settingsModal">
         <div class="modal-content">
-            <div class="modal-title">تنظیمات هوش مصنوعی</div>
+            <div class="modal-title">تنظیمات</div>
+            <div class="input-group">
+                <label>کلید Gemini (برای ترجمه صوتی و پخش صدا؛ از aistudio.google.com/apikey)</label>
+                <input type="password" id="geminiKeyInput" placeholder="کلید Gemini را وارد کنید...">
+            </div>
             <div class="input-group">
                 <label>سرویس ترجمه متنی</label>
                 <select id="apiProvider">
-                    <option value="groq">Groq (بسیار سریع و رایگان)</option>
-                    <option value="gemini">Google Gemini</option>
+                    <option value="gemini">Google Gemini (همان کلید بالا)</option>
+                    <option value="groq">Groq (کلید جداگانه)</option>
                 </select>
             </div>
             <div class="input-group">
-                <label>کلید API ترجمه متنی</label>
-                <input type="password" id="apiKeyInput" placeholder="کلید خود را اینجا وارد کنید...">
-            </div>
-            <div class="input-group">
-                <label>کلید Gemini (برای ترجمه صوتی و پخش صدا، از Google AI Studio)</label>
-                <input type="password" id="geminiKeyInput" placeholder="کلید Gemini را وارد کنید...">
+                <label>کلید Groq (فقط اگر ترجمه متنی با Groq است)</label>
+                <input type="password" id="groqKeyInput" placeholder="کلید Groq...">
             </div>
             <button class="primary-btn" id="saveSettingsBtn">ذخیره تنظیمات</button>
         </div>
     </div>
 
     <script>
-        // ---- Model settings (change here if Google renames/retires a model) ----
-        const GEMINI_TEXT_MODEL = 'gemini-2.5-flash';            // text + audio understanding
-        const GEMINI_TTS_MODEL = 'gemini-2.5-flash-preview-tts'; // speech output
-        const GEMINI_TTS_VOICE = 'Kore';
+        // ---- Models (Google retires older ones; change here if needed) ----
+        const GEMINI_MODEL = 'gemini-3.8-flash';      // understanding (audio in) + text translation
+        const TTS_MODEL = 'gemini-3.8-flash-tts';     // speech out
+        const TTS_VOICE = 'Kore';
+        const GROQ_MODEL = 'openai/gpt-oss-120b';
 
-        const micBtn = document.getElementById('micBtn');
-        const statusText = document.getElementById('statusText');
-        const sourceText = document.getElementById('sourceText');
-        const targetText = document.getElementById('targetText');
-        const clearBtn = document.getElementById('clearBtn');
-        const translateNowBtn = document.getElementById('translateNowBtn');
-        const speakBtn = document.getElementById('speakBtn');
-        const copyBtn = document.getElementById('copyBtn');
-        const settingsBtn = document.getElementById('settingsBtn');
-        const settingsModal = document.getElementById('settingsModal');
-        const saveSettingsBtn = document.getElementById('saveSettingsBtn');
-        const apiProviderSelect = document.getElementById('apiProvider');
-        const apiKeyInput = document.getElementById('apiKeyInput');
-        const geminiKeyInput = document.getElementById('geminiKeyInput');
-        const charCount = document.getElementById('charCount');
-        const swapLangBtn = document.getElementById('swapLangBtn');
-        const inputLabel = document.getElementById('inputLabel');
-        const outputLabel = document.getElementById('outputLabel');
+        const $ = (id) => document.getElementById(id);
+        const micBtn = $('micBtn');
+        const statusText = $('statusText');
+        const sourceText = $('sourceText');
+        const targetText = $('targetText');
+        const speakBtn = $('speakBtn');
+        const copyBtn = $('copyBtn');
+        const charCount = $('charCount');
+        const inputLabel = $('inputLabel');
+        const outputLabel = $('outputLabel');
+        const settingsModal = $('settingsModal');
+        const geminiKeyInput = $('geminiKeyInput');
+        const apiProviderSelect = $('apiProvider');
+        const groqKeyInput = $('groqKeyInput');
         const PLACEHOLDER = 'ترجمه اینجا نمایش داده می‌شود...';
 
-        let isPersianToArmenian = true;
-        let apiKey = localStorage.getItem('translator_api_key') || '';
-        let apiProvider = localStorage.getItem('translator_provider') || 'groq';
         let geminiKey = localStorage.getItem('translator_gemini_key') || '';
-        apiKeyInput.value = apiKey;
-        apiProviderSelect.value = apiProvider;
+        let apiProvider = localStorage.getItem('translator_provider') || 'gemini';
+        let groqKey = localStorage.getItem('translator_api_key') || '';
         geminiKeyInput.value = geminiKey;
+        apiProviderSelect.value = apiProvider;
+        groqKeyInput.value = groqKey;
 
-        // Key used for voice features: the dedicated Gemini key, or the main key when Gemini is the text provider.
-        function voiceKey() {
-            return geminiKey || (apiProvider === 'gemini' ? apiKey : '');
+        let isPersianToArmenian = true;   // true: source Persian -> target Armenian
+        let state = 'idle';               // idle | recording | working
+        let mediaRecorder = null;
+        let audioChunks = [];
+        let lastAudioUrl = null;          // last generated speech (replayed by the speak button)
+        let lastSpeechText = '';
+
+        const player = new Audio();
+        const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+
+        // ---- UI helpers ----
+        function setStatus(msg, isError = false) {
+            statusText.textContent = msg;
+            statusText.classList.toggle('error', isError);
         }
 
-        settingsBtn.addEventListener('click', () => settingsModal.classList.add('active'));
-        settingsModal.addEventListener('click', (e) => {
-            if (e.target === settingsModal) settingsModal.classList.remove('active');
-        });
+        function setState(s) {
+            state = s;
+            micBtn.classList.toggle('recording', s === 'recording');
+            micBtn.textContent = s === 'recording' ? '⏹️' : '🎙️';
+            micBtn.title = s === 'recording' ? 'توقف و ترجمه' : 'شروع ضبط';
+            micBtn.disabled = s === 'working';
+            speakBtn.disabled = s === 'working';
+        }
 
-        saveSettingsBtn.addEventListener('click', () => {
-            apiKey = apiKeyInput.value.trim();
-            apiProvider = apiProviderSelect.value;
-            geminiKey = geminiKeyInput.value.trim();
-            localStorage.setItem('translator_api_key', apiKey);
-            localStorage.setItem('translator_provider', apiProvider);
-            localStorage.setItem('translator_gemini_key', geminiKey);
-            settingsModal.classList.remove('active');
-            alert('تنظیمات با موفقیت ذخیره شد.');
-        });
+        function updateCharCount() {
+            charCount.textContent = sourceText.textContent.length + ' کاراکتر';
+        }
+        sourceText.addEventListener('input', updateCharCount);
 
-        // ---- Language direction / labels ----
         function setLanguageUI(isFa) {
             isPersianToArmenian = isFa;
-            inputLabel.textContent = isFa ? "متن فارسی (گفتار شما)" : "متن ارمنی (گفتار شما)";
-            outputLabel.textContent = isFa ? "ترجمه ارمنی (عاملیانه / ارمنستان)" : "ترجمه فارسی روان";
+            inputLabel.textContent = isFa ? 'متن فارسی (گفتار شما)' : 'متن ارمنی (گفتار شما)';
+            outputLabel.textContent = isFa ? 'ترجمه ارمنی (عاملیانه / ارمنستان)' : 'ترجمه فارسی روان';
             targetText.style.direction = isFa ? 'ltr' : 'rtl';
             targetText.style.textAlign = isFa ? 'left' : 'right';
             sourceText.style.direction = isFa ? 'rtl' : 'ltr';
             sourceText.style.textAlign = isFa ? 'right' : 'left';
         }
 
-        swapLangBtn.addEventListener('click', () => {
+        // ---- Settings ----
+        $('settingsBtn').addEventListener('click', () => settingsModal.classList.add('active'));
+        settingsModal.addEventListener('click', (e) => {
+            if (e.target === settingsModal) settingsModal.classList.remove('active');
+        });
+        $('saveSettingsBtn').addEventListener('click', () => {
+            geminiKey = geminiKeyInput.value.trim();
+            apiProvider = apiProviderSelect.value;
+            groqKey = groqKeyInput.value.trim();
+            localStorage.setItem('translator_gemini_key', geminiKey);
+            localStorage.setItem('translator_provider', apiProvider);
+            localStorage.setItem('translator_api_key', groqKey);
+            settingsModal.classList.remove('active');
+            setStatus('تنظیمات ذخیره شد.');
+        });
+
+        $('swapLangBtn').addEventListener('click', () => {
             setLanguageUI(!isPersianToArmenian);
             sourceText.textContent = '';
             targetText.textContent = PLACEHOLDER;
             updateCharCount();
         });
 
-        sourceText.addEventListener('input', updateCharCount);
-        function updateCharCount() {
-            charCount.textContent = sourceText.textContent.length + ' کاراکتر';
-        }
-
-        clearBtn.addEventListener('click', () => {
+        $('clearBtn').addEventListener('click', () => {
             sourceText.textContent = '';
             targetText.textContent = PLACEHOLDER;
             updateCharCount();
         });
 
-        // ---- Gemini helpers ----
-        async function callGemini(model, body, key) {
+        copyBtn.addEventListener('click', () => {
+            navigator.clipboard.writeText(targetText.textContent).then(() => {
+                const old = copyBtn.textContent;
+                copyBtn.textContent = '✅ کپی شد';
+                setTimeout(() => (copyBtn.textContent = old), 2000);
+            });
+        });
+
+        // ---- Gemini API ----
+        async function callGemini(model, body) {
+            if (!geminiKey) {
+                settingsModal.classList.add('active');
+                throw new Error('کلید Gemini را در تنظیمات وارد کنید.');
+            }
             const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'x-goog-api-key': key
-                },
+                headers: { 'Content-Type': 'application/json', 'x-goog-api-key': geminiKey },
                 body: JSON.stringify(body)
             });
-            const data = await res.json();
+            let data = {};
+            try { data = await res.json(); } catch (e) { /* non-JSON error page */ }
             if (!res.ok || data.error) {
-                throw new Error((data.error && data.error.message) || `خطای HTTP ${res.status} از Gemini`);
+                const msg = (data.error && data.error.message) || `HTTP ${res.status}`;
+                throw new Error(`Gemini (${model}): ${msg}`);
+            }
+            if (!data.candidates || !data.candidates[0]) {
+                throw new Error(`Gemini (${model}): پاسخ خالی برگشت (ممکن است محتوا فیلتر شده باشد)`);
             }
             return data;
         }
 
-        function geminiText(data) {
-            return data.candidates[0].content.parts.map(p => p.text || '').join('');
-        }
+        const geminiText = (data) => data.candidates[0].content.parts.map(p => p.text || '').join('');
 
         function parseJsonLoose(raw) {
             const cleaned = raw.replace(/```(?:json)?/gi, '').trim();
             return JSON.parse(cleaned.slice(cleaned.indexOf('{'), cleaned.lastIndexOf('}') + 1));
         }
 
-        // ---- Text translation ----
-        async function translateText(text) {
-            if (!apiKey) {
-                settingsModal.classList.add('active');
-                alert('لطفاً ابتدا کلید API را وارد کنید.');
-                return;
-            }
-
-            targetText.textContent = 'در حال ترجمه روان...';
-            statusText.textContent = 'ارسال به هوش مصنوعی...';
-
-            let systemPrompt = "";
-            if (isPersianToArmenian) {
-                systemPrompt = "You are a professional native translator from Persian to colloquial, everyday spoken Armenian (Armenia dialect, Eastern Armenian). Translate the given Persian sentence into natural, fluent colloquial Armenian used daily by native speakers in Yerevan. Output ONLY the translated Armenian text without any quotes, explanations, or extra remarks.";
-            } else {
-                systemPrompt = "You are a professional native translator from Eastern Armenian to natural, fluent everyday Persian. Translate the given Armenian text into fluent, conversational Persian. Output ONLY the translated Persian text without any quotes, explanations, or extra remarks.";
-            }
-
-            try {
-                let responseData = '';
-                if (apiProvider === 'groq') {
-                    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-                        method: 'POST',
-                        headers: {
-                            'Authorization': `Bearer ${apiKey}`,
-                            'Content-Type': 'application/json'
-                        },
-                        body: JSON.stringify({
-                            model: 'openai/gpt-oss-120b',
-                            messages: [
-                                { role: 'system', content: systemPrompt },
-                                { role: 'user', content: text }
-                            ],
-                            temperature: 0.3
-                        })
-                    });
-                    const data = await res.json();
-                    if (!res.ok || data.error) {
-                        throw new Error((data.error && data.error.message) || `خطای HTTP ${res.status} از Groq`);
-                    }
-                    responseData = data.choices[0].message.content;
-                } else {
-                    const data = await callGemini(GEMINI_TEXT_MODEL, {
-                        contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\nText: ${text}` }] }]
-                    }, apiKey);
-                    responseData = geminiText(data);
-                }
-
-                targetText.textContent = responseData.trim();
-                statusText.textContent = 'ترجمه انجام شد.';
-            } catch (err) {
-                console.error(err);
-                targetText.textContent = 'خطا در ارتباط با هوش مصنوعی';
-                statusText.textContent = 'خطا: ' + err.message;
-            }
-        }
-
-        translateNowBtn.addEventListener('click', () => {
-            const text = sourceText.textContent.trim();
-            if (text) translateText(text);
-        });
-
         // ---- Audio helpers ----
-        // Plays a silent clip on the first tap so later (async) playback is allowed on mobile browsers.
-        const player = new Audio();
-        const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
-        let playingUrl = null;
-
-        function unlockAudio() {
-            player.src = SILENT_WAV;
-            player.play().catch(() => {});
-        }
-
-        function playAudio(src) {
-            if (playingUrl) {
-                URL.revokeObjectURL(playingUrl);
-                playingUrl = null;
-            }
-            if (src instanceof Blob) {
-                playingUrl = URL.createObjectURL(src);
-                src = playingUrl;
-            }
-            player.src = src;
-            return player.play().catch((err) => {
-                console.error('Audio play error:', err);
-                statusText.textContent = 'پخش خودکار ممکن نشد؛ دکمه «پخش صوتی» را بزنید.';
-            });
-        }
-
         function wrapPcm16(pcmBytes, sampleRate) {
             const header = new ArrayBuffer(44);
             const v = new DataView(header);
-            const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
-            writeStr(0, 'RIFF');
+            const str = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+            str(0, 'RIFF');
             v.setUint32(4, 36 + pcmBytes.length, true);
-            writeStr(8, 'WAVE');
-            writeStr(12, 'fmt ');
+            str(8, 'WAVE');
+            str(12, 'fmt ');
             v.setUint32(16, 16, true);
-            v.setUint16(20, 1, true);            // PCM
-            v.setUint16(22, 1, true);            // mono
+            v.setUint16(20, 1, true);   // PCM
+            v.setUint16(22, 1, true);   // mono
             v.setUint32(24, sampleRate, true);
             v.setUint32(28, sampleRate * 2, true);
             v.setUint16(32, 2, true);
             v.setUint16(34, 16, true);
-            writeStr(36, 'data');
+            str(36, 'data');
             v.setUint32(40, pcmBytes.length, true);
             return new Blob([header, pcmBytes], { type: 'audio/wav' });
         }
 
-        function pcmBase64ToWav(b64, sampleRate) {
-            const bin = atob(b64);
-            const bytes = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-            return wrapPcm16(bytes, sampleRate);
-        }
-
-        // Decode any recorded format (webm/ogg/mp4) and re-encode as 16 kHz mono WAV (small and universally accepted).
+        // Recorded audio (webm/ogg/mp4) -> 16 kHz mono WAV, which Gemini accepts everywhere.
         async function blobToWav16k(blob) {
             const ctx = new (window.AudioContext || window.webkitAudioContext)();
             const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
@@ -560,11 +503,11 @@
             src.buffer = decoded;
             src.connect(offline.destination);
             src.start();
-            const rendered = (await offline.startRendering()).getChannelData(0);
-            const pcm = new Uint8Array(rendered.length * 2);
+            const samples = (await offline.startRendering()).getChannelData(0);
+            const pcm = new Uint8Array(samples.length * 2);
             const dv = new DataView(pcm.buffer);
-            for (let i = 0; i < rendered.length; i++) {
-                const s = Math.max(-1, Math.min(1, rendered[i]));
+            for (let i = 0; i < samples.length; i++) {
+                const s = Math.max(-1, Math.min(1, samples[i]));
                 dv.setInt16(i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
             }
             return wrapPcm16(pcm, rate);
@@ -574,42 +517,51 @@
             return new Promise((resolve, reject) => {
                 const r = new FileReader();
                 r.onload = () => resolve(r.result.split(',')[1]);
-                r.onerror = reject;
+                r.onerror = () => reject(new Error('خواندن فایل صوتی ناموفق بود'));
                 r.readAsDataURL(blob);
             });
         }
 
-        // Speak text with Gemini TTS; falls back to the Google web TTS URL if that fails.
-        async function speakText(text, lang) {
-            if (!text) return;
-            const key = voiceKey();
-            if (key) {
-                try {
-                    const data = await callGemini(GEMINI_TTS_MODEL, {
-                        contents: [{ parts: [{ text }] }],
-                        generationConfig: {
-                            responseModalities: ['AUDIO'],
-                            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: GEMINI_TTS_VOICE } } }
-                        }
-                    }, key);
-                    const inline = data.candidates[0].content.parts.find(p => p.inlineData).inlineData;
-                    const rate = parseInt((inline.mimeType.match(/rate=(\d+)/) || [])[1], 10) || 24000;
-                    playAudio(pcmBase64ToWav(inline.data, rate));
-                    return;
-                } catch (err) {
-                    console.warn('Gemini TTS failed, using fallback:', err);
-                }
-            }
-            playAudio(`https://translate.google.com/translate_tts?ie=UTF-8&q=${encodeURIComponent(text)}&tl=${lang}&client=tw-ob`);
+        function setLastAudio(blob) {
+            if (lastAudioUrl) URL.revokeObjectURL(lastAudioUrl);
+            lastAudioUrl = URL.createObjectURL(blob);
         }
 
-        speakBtn.addEventListener('click', () => {
-            const text = targetText.textContent;
-            if (!text || text === PLACEHOLDER || text.includes('خطا')) return;
-            speakText(text, isPersianToArmenian ? 'hy' : 'fa');
-        });
+        function stopPlayback() {
+            player.pause();
+            player.currentTime = 0;
+        }
 
-        // ---- Voice pipeline: record -> (Gemini: detect language, transcribe, translate) -> (Gemini TTS) -> play ----
+        async function playLastAudio() {
+            if (!lastAudioUrl) return;
+            player.src = lastAudioUrl;
+            try {
+                await player.play();
+            } catch (err) {
+                setStatus('پخش ممکن نشد (' + err.message + '). دکمه 🔊 را دوباره بزنید.', true);
+            }
+        }
+
+        // ---- Speech generation (Gemini TTS) ----
+        async function synthesize(text) {
+            const data = await callGemini(TTS_MODEL, {
+                contents: [{ parts: [{ text }] }],
+                generationConfig: {
+                    responseModalities: ['AUDIO'],
+                    speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: TTS_VOICE } } }
+                }
+            });
+            const part = data.candidates[0].content.parts.find(p => p.inlineData);
+            if (!part) throw new Error('Gemini صوتی برنگرداند.');
+            const { data: b64, mimeType } = part.inlineData;
+            const rate = parseInt((mimeType.match(/rate=(\d+)/) || [])[1], 10) || 24000;
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            return wrapPcm16(bytes, rate);
+        }
+
+        // ---- Voice pipeline ----
         const VOICE_PROMPT = `You will receive a short audio clip. The speaker uses either Persian (Farsi) or Armenian (Eastern Armenian).
 1. Detect which language is spoken: "fa" for Persian or "hy" for Armenian.
 2. Transcribe the speech exactly in the language it was spoken.
@@ -619,125 +571,174 @@
 Return ONLY a JSON object with this exact shape, no extra text:
 {"source_language": "fa" or "hy", "transcript": "...", "translation": "..."}`;
 
-        let mediaStream = null;
-        let mediaRecorder = null;
-        let audioChunks = [];
-        let isRecording = false;
-        let isBusy = false;
-
-        function setRecordingUI(on) {
-            isRecording = on;
-            micBtn.classList.toggle('recording', on);
-            micBtn.textContent = on ? '⏹️' : '🎙️';
-            micBtn.title = on ? 'توقف و ترجمه' : 'شروع ضبط';
-            statusText.textContent = on
-                ? 'در حال ضبط... دوباره روی دکمه بزنید تا ترجمه و پخش شود'
-                : 'آماده';
+        async function understandAudio(wavBlob) {
+            const b64 = await blobToBase64(wavBlob);
+            const data = await callGemini(GEMINI_MODEL, {
+                contents: [{
+                    role: 'user',
+                    parts: [{ text: VOICE_PROMPT }, { inlineData: { mimeType: 'audio/wav', data: b64 } }]
+                }],
+                generationConfig: { responseMimeType: 'application/json', temperature: 0.2 }
+            });
+            return parseJsonLoose(geminiText(data));
         }
 
-        function setBusy(on) {
-            isBusy = on;
-            micBtn.disabled = on;
-            micBtn.style.opacity = on ? '0.5' : '1';
-        }
-
-        async function startRecording() {
-            if (!navigator.mediaDevices || !window.MediaRecorder) {
-                throw new Error('مرورگر ضبط صدا را پشتیبانی نمی‌کند (صفحه باید با HTTPS باز شود).');
-            }
-            mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            audioChunks = [];
-            mediaRecorder = new MediaRecorder(mediaStream);
-            mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size) audioChunks.push(e.data); };
-            mediaRecorder.onstop = onRecordingStopped;
-            mediaRecorder.start();
-            setRecordingUI(true);
-        }
-
-        function stopRecording() {
-            if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
-        }
-
-        function onRecordingStopped() {
-            const mime = mediaRecorder.mimeType || 'audio/webm';
-            mediaStream.getTracks().forEach(t => t.stop());
-            setRecordingUI(false);
-            const blob = new Blob(audioChunks, { type: mime });
-            audioChunks = [];
-            if (blob.size < 1000) {
-                statusText.textContent = 'صدایی ضبط نشد. دوباره تلاش کنید.';
-                return;
-            }
-            processVoice(blob);
-        }
-
-        function showVoiceResult(result) {
-            const isFa = result.source_language === 'fa';
-            setLanguageUI(isFa);
-            sourceText.textContent = result.transcript || '';
-            targetText.textContent = result.translation || PLACEHOLDER;
-            updateCharCount();
-        }
-
-        async function processVoice(blob) {
-            setBusy(true);
-            statusText.textContent = 'در حال تشخیص زبان و ترجمه...';
-            targetText.textContent = 'در حال پردازش...';
+        async function processRecording(blob) {
+            setState('working');
             try {
+                setStatus('در حال تشخیص زبان و ترجمه...');
                 const wav = await blobToWav16k(blob);
-                const b64 = await blobToBase64(wav);
-                const data = await callGemini(GEMINI_TEXT_MODEL, {
-                    contents: [{
-                        role: 'user',
-                        parts: [
-                            { text: VOICE_PROMPT },
-                            { inlineData: { mimeType: 'audio/wav', data: b64 } }
-                        ]
-                    }],
-                    generationConfig: { responseMimeType: 'application/json', temperature: 0.2 }
-                }, voiceKey());
-                const result = parseJsonLoose(geminiText(data));
-                showVoiceResult(result);
+                const result = await understandAudio(wav);
 
-                const targetLang = result.source_language === 'fa' ? 'hy' : 'fa';
-                statusText.textContent = 'در حال ساخت صدا و پخش...';
-                await speakText(result.translation, targetLang);
-                statusText.textContent = 'ترجمه و پخش انجام شد.';
+                const isFa = result.source_language === 'fa';
+                setLanguageUI(isFa);
+                sourceText.textContent = result.transcript || '';
+                targetText.textContent = result.translation || PLACEHOLDER;
+                updateCharCount();
+
+                if (!result.translation) throw new Error('ترجمه‌ای برنگشت.');
+                lastSpeechText = result.translation;
+                setStatus('در حال ساخت صدا...');
+                setLastAudio(await synthesize(lastSpeechText));
+                setStatus('در حال پخش...');
+                await playLastAudio();
+                setStatus('ترجمه و پخش انجام شد. برای پخش دوباره 🔊 را بزنید.');
             } catch (err) {
                 console.error(err);
-                targetText.textContent = 'خطا در پردازش صدا';
-                statusText.textContent = 'خطا: ' + err.message;
+                setStatus('خطا: ' + err.message, true);
             } finally {
-                setBusy(false);
+                setState('idle');
             }
-        }
-
-        if (!navigator.mediaDevices || !window.MediaRecorder) {
-            statusText.textContent = 'مرورگر شما ضبط صدا را پشتیبانی نمی‌کند.';
-            micBtn.disabled = true;
-            micBtn.style.opacity = '0.5';
         }
 
         micBtn.addEventListener('click', async () => {
-            if (isBusy) return;
-            if (isRecording) {
-                stopRecording();
+            if (state === 'working') return;
+
+            if (state === 'recording') {
+                mediaRecorder.stop();          // onstop below runs the pipeline
                 return;
             }
-            if (!voiceKey()) {
+
+            // idle -> start recording
+            if (!geminiKey) {
                 settingsModal.classList.add('active');
-                alert('برای ترجمه صوتی، کلید Gemini را در تنظیمات وارد کنید.');
+                setStatus('برای ترجمه صوتی، کلید Gemini را وارد کنید.', true);
                 return;
             }
-            unlockAudio();
-            try {
-                await startRecording();
-            } catch (err) {
-                console.error(err);
-                statusText.textContent = 'خطا: ' + err.message;
+            if (!navigator.mediaDevices || !window.MediaRecorder) {
+                setStatus('این مرورگر ضبط صدا ندارد؛ صفحه باید با HTTPS باز شود.', true);
+                return;
             }
+
+            // Unlock audio playback inside this tap (needed on iOS/Android for later playback).
+            stopPlayback();
+            player.src = SILENT_WAV;
+            player.play().catch(() => {});
+
+            let stream;
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            } catch (err) {
+                setStatus('دسترسی به میکروفون داده نشد: ' + err.message, true);
+                return;
+            }
+
+            audioChunks = [];
+            mediaRecorder = new MediaRecorder(stream);
+            mediaRecorder.ondataavailable = (e) => { if (e.data && e.data.size) audioChunks.push(e.data); };
+            mediaRecorder.onstop = () => {
+                const mime = mediaRecorder.mimeType || 'audio/webm';
+                stream.getTracks().forEach(t => t.stop());
+                const blob = new Blob(audioChunks, { type: mime });
+                audioChunks = [];
+                if (blob.size < 1000) {
+                    setState('idle');
+                    setStatus('صدایی ضبط نشد. دوباره تلاش کنید.', true);
+                    return;
+                }
+                processRecording(blob);
+            };
+            mediaRecorder.start();
+            setState('recording');
+            setStatus('در حال ضبط... دوباره روی دکمه بزنید تا ترجمه و پخش شود.');
         });
 
+        // ---- Speak button: replay the last speech; generate it if there is none yet ----
+        speakBtn.addEventListener('click', async () => {
+            if (state === 'working') return;
+            const text = targetText.textContent.trim();
+            if (!text || text === PLACEHOLDER) return;
+            stopPlayback();
+            if (!lastAudioUrl || lastSpeechText !== text) {
+                try {
+                    setState('working');
+                    setStatus('در حال ساخت صدا...');
+                    setLastAudio(await synthesize(text));
+                    lastSpeechText = text;
+                } catch (err) {
+                    setStatus('خطا: ' + err.message, true);
+                    setState('idle');
+                    return;
+                }
+                setState('idle');
+            }
+            setStatus('در حال پخش...');
+            await playLastAudio();
+        });
+
+        player.addEventListener('ended', () => setStatus('پخش تمام شد.'));
+
+        // ---- Typed text translation ----
+        async function translateText(text) {
+            setStatus('ارسال به هوش مصنوعی...');
+            targetText.textContent = 'در حال ترجمه روان...';
+
+            const systemPrompt = isPersianToArmenian
+                ? 'You are a professional native translator from Persian to colloquial, everyday spoken Armenian (Eastern Armenian, as spoken in Yerevan). Output ONLY the translated Armenian text without any quotes, explanations, or extra remarks.'
+                : 'You are a professional native translator from Eastern Armenian to natural, fluent everyday Persian. Output ONLY the translated Persian text without any quotes, explanations, or extra remarks.';
+
+            try {
+                let out = '';
+                if (apiProvider === 'groq') {
+                    if (!groqKey) throw new Error('کلید Groq را در تنظیمات وارد کنید.');
+                    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            model: GROQ_MODEL,
+                            messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: text }],
+                            temperature: 0.3
+                        })
+                    });
+                    const data = await res.json();
+                    if (!res.ok || data.error) throw new Error((data.error && data.error.message) || `Groq HTTP ${res.status}`);
+                    out = data.choices[0].message.content;
+                } else {
+                    const data = await callGemini(GEMINI_MODEL, {
+                        contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\nText: ${text}` }] }]
+                    });
+                    out = geminiText(data);
+                }
+                targetText.textContent = out.trim();
+                lastSpeechText = '';
+                setStatus('ترجمه انجام شد.');
+            } catch (err) {
+                console.error(err);
+                targetText.textContent = PLACEHOLDER;
+                setStatus('خطا: ' + err.message, true);
+            }
+        }
+
+        $('translateNowBtn').addEventListener('click', () => {
+            const text = sourceText.textContent.trim();
+            if (text) translateText(text);
+        });
+
+        // ---- Startup ----
+        if (!navigator.mediaDevices || !window.MediaRecorder) {
+            setStatus('این مرورگر ضبط صدا ندارد.', true);
+            micBtn.disabled = true;
+        }
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
                 navigator.serviceWorker.register('sw.js').then(reg => reg.update());

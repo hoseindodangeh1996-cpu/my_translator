@@ -1,6 +1,6 @@
 // Bump this string on every deploy (or just leave the timestamp comment updated)
 // to force old caches to be dropped and new assets to be fetched.
-const CACHE_VERSION = 'v2-2026-09-27';
+const CACHE_VERSION = 'v3-2026-12-12';
 const CACHE_NAME = `fa-hy-translator-${CACHE_VERSION}`;
 
 const PRECACHE_URLS = [

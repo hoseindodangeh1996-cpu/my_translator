@@ -368,8 +368,9 @@
         let state = 'idle';               // idle | recording | working
         let mediaRecorder = null;
         let audioChunks = [];
-        let lastAudioUrl = null;          // last generated speech (replayed by the speak button)
-        let lastSpeechText = '';
+        let lastSpeechText = '';          // text of the last generated speech
+        let lastSpeechParts = null;       // one promise per sentence, resolving to {url} or {error}
+        let speakRun = 0;                 // changes to cancel a playback sequence in progress
 
         const player = new Audio();
         const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
@@ -522,24 +523,61 @@
             });
         }
 
-        function setLastAudio(blob) {
-            if (lastAudioUrl) URL.revokeObjectURL(lastAudioUrl);
-            lastAudioUrl = URL.createObjectURL(blob);
-        }
-
         function stopPlayback() {
+            speakRun++;                 // cancels any sequence still running
             player.pause();
-            player.currentTime = 0;
+            player.onended = null;
+            player.onerror = null;
         }
 
-        async function playLastAudio() {
-            if (!lastAudioUrl) return;
-            player.src = lastAudioUrl;
-            try {
-                await player.play();
-            } catch (err) {
-                setStatus('پخش ممکن نشد (' + err.message + '). دکمه 🔊 را دوباره بزنید.', true);
+        // Split into sentences so the first one can play while the others are still being generated.
+        function splitSentences(text) {
+            const raw = text.match(/[^.!?։؟۔]+[.!?։؟۔]*/g) || [text];
+            const parts = [];
+            for (const s of raw.map(x => x.trim()).filter(Boolean)) {
+                if (parts.length && parts[parts.length - 1].length < 40) parts[parts.length - 1] += ' ' + s;
+                else parts.push(s);
             }
+            return parts.length ? parts : [text];
+        }
+
+        function playUrl(url) {
+            return new Promise((resolve, reject) => {
+                player.onended = resolve;
+                player.onerror = () => reject(new Error('پخش فایل صوتی ناموفق بود'));
+                player.src = url;
+                player.play().catch(reject);
+            });
+        }
+
+        // Generates audio for every sentence in parallel and plays them in order.
+        // Replaying the same text reuses the audio that was already generated.
+        async function speakText(text, reuse) {
+            const run = ++speakRun;
+            player.pause();
+
+            if (!(reuse && text === lastSpeechText && lastSpeechParts)) {
+                if (lastSpeechParts) {
+                    lastSpeechParts.forEach(p => p.then(r => r.url && URL.revokeObjectURL(r.url)));
+                }
+                lastSpeechText = text;
+                lastSpeechParts = splitSentences(text).map(sentence =>
+                    synthesize(sentence)
+                        .then(blob => ({ url: URL.createObjectURL(blob) }))
+                        .catch(err => ({ error: err }))
+                );
+            }
+
+            const parts = lastSpeechParts;
+            for (let i = 0; i < parts.length; i++) {
+                setStatus(parts.length > 1 ? `در حال پخش بخش ${i + 1} از ${parts.length}...` : 'در حال پخش...');
+                const part = await parts[i];
+                if (run !== speakRun) return;          // a newer action took over
+                if (part.error) throw part.error;
+                await playUrl(part.url);
+                if (run !== speakRun) return;
+            }
+            setStatus('پخش تمام شد.');
         }
 
         // ---- Speech generation (Gemini TTS) ----
@@ -578,36 +616,44 @@ Return ONLY a JSON object with this exact shape, no extra text:
                     role: 'user',
                     parts: [{ text: VOICE_PROMPT }, { inlineData: { mimeType: 'audio/wav', data: b64 } }]
                 }],
-                generationConfig: { responseMimeType: 'application/json', temperature: 0.2 }
+                generationConfig: {
+                    responseMimeType: 'application/json',
+                    temperature: 0.2,
+                    thinkingConfig: { thinkingLevel: 'minimal' }   // lowest reasoning delay
+                }
             });
             return parseJsonLoose(geminiText(data));
         }
 
         async function processRecording(blob) {
             setState('working');
+            let result;
             try {
                 setStatus('در حال تشخیص زبان و ترجمه...');
                 const wav = await blobToWav16k(blob);
-                const result = await understandAudio(wav);
+                result = await understandAudio(wav);
+                if (!result.translation) throw new Error('ترجمه‌ای برنگشت.');
 
                 const isFa = result.source_language === 'fa';
                 setLanguageUI(isFa);
                 sourceText.textContent = result.transcript || '';
-                targetText.textContent = result.translation || PLACEHOLDER;
+                targetText.textContent = result.translation;
                 updateCharCount();
-
-                if (!result.translation) throw new Error('ترجمه‌ای برنگشت.');
-                lastSpeechText = result.translation;
-                setStatus('در حال ساخت صدا...');
-                setLastAudio(await synthesize(lastSpeechText));
-                setStatus('در حال پخش...');
-                await playLastAudio();
-                setStatus('ترجمه و پخش انجام شد. برای پخش دوباره 🔊 را بزنید.');
             } catch (err) {
                 console.error(err);
                 setStatus('خطا: ' + err.message, true);
-            } finally {
                 setState('idle');
+                return;
+            }
+
+            // Mic is free again while the speech is generated and played.
+            setState('idle');
+            try {
+                await speakText(result.translation, false);
+                if (state !== 'recording') setStatus('ترجمه و پخش انجام شد. برای پخش دوباره 🔊 را بزنید.');
+            } catch (err) {
+                console.error(err);
+                setStatus('خطا در ساخت صدا: ' + err.message, true);
             }
         }
 
@@ -665,28 +711,14 @@ Return ONLY a JSON object with this exact shape, no extra text:
 
         // ---- Speak button: replay the last speech; generate it if there is none yet ----
         speakBtn.addEventListener('click', async () => {
-            if (state === 'working') return;
             const text = targetText.textContent.trim();
             if (!text || text === PLACEHOLDER) return;
-            stopPlayback();
-            if (!lastAudioUrl || lastSpeechText !== text) {
-                try {
-                    setState('working');
-                    setStatus('در حال ساخت صدا...');
-                    setLastAudio(await synthesize(text));
-                    lastSpeechText = text;
-                } catch (err) {
-                    setStatus('خطا: ' + err.message, true);
-                    setState('idle');
-                    return;
-                }
-                setState('idle');
+            try {
+                await speakText(text, true);
+            } catch (err) {
+                setStatus('خطا در ساخت صدا: ' + err.message, true);
             }
-            setStatus('در حال پخش...');
-            await playLastAudio();
         });
-
-        player.addEventListener('ended', () => setStatus('پخش تمام شد.'));
 
         // ---- Typed text translation ----
         async function translateText(text) {
